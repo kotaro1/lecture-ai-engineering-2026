@@ -54,3 +54,38 @@ def test_existing_index_survives_failed_rebuild(materials):
         build_index(source, database, rebuild=True, embedder=embed)
     assert database.read_bytes() == before
     assert not list(database.parent.glob(".rag-build-*"))
+
+
+def test_search_adds_adjacent_pages_without_duplicates(tmp_path, monkeypatch):
+    source = tmp_path / "lectures.json"
+    source.write_text(json.dumps([
+        {"id": "lec01-main", "title": "講義1", "content": [
+            {"section": "章", "content": [
+                {"id": "lec01-main-p001", "title": "前", "page": 1, "content": "前の本文"},
+                {"id": "lec01-main-p002", "title": "検索", "page": 2, "content": "検索対象"},
+                {"id": "lec01-main-p003", "title": "後", "page": 3, "content": "後の本文"},
+            ]}
+        ]}
+    ], ensure_ascii=False), encoding="utf-8")
+    database = tmp_path / "index.sqlite3"
+
+    def embed(text, task):
+        if "検索対象" in text:
+            return [1, 0]
+        return [0, 1]
+
+    build_index(source, database, embedder=embed)
+    monkeypatch.setattr(retrieval, "RAG_DB", database)
+    monkeypatch.setattr(retrieval, "RAG_SOURCE", source)
+    monkeypatch.setattr(retrieval, "RAG_TOP_K", 1)
+    monkeypatch.setattr(retrieval, "embed_text", lambda *_: [1, 0])
+
+    hits = retrieval.search("検索")
+
+    assert len(hits) == 1
+    assert hits[0]["page_id"] == "lec01-main-p002"
+    assert [neighbor["position"] for neighbor in hits[0]["neighbor_pages"]] == ["before", "after"]
+    assert [neighbor["page_id"] for neighbor in hits[0]["neighbor_pages"]] == [
+        "lec01-main-p001",
+        "lec01-main-p003",
+    ]

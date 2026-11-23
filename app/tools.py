@@ -5,12 +5,15 @@
 """
 
 import json
+import random
+from datetime import datetime
 from functools import cache
 from pathlib import Path
 
 from app.config import api_error_message
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+LEARNING_LOG_DIR = Path(__file__).resolve().parent.parent / "learning_log"
 MAX_RESULTS = 3
 
 
@@ -79,6 +82,30 @@ def get_lecture_summary(lecture: int) -> str:
         available = sorted(p.stem for p in (DATA_DIR / "lectures").glob("*.md"))
         return f"第{lecture}回の要点はまだありません。用意されている回: {', '.join(available)}"
     return path.read_text(encoding="utf-8")
+
+
+def make_quiz(lecture: int) -> str:
+    """指定回の用語集から確認問題を1問作る。
+
+    第N回の確認問題を求められたときに使う。lecture は1始まりの回番号。
+    """
+    terms = [term for term in load_glossary() if term["lecture"] == lecture]
+    if not terms:
+        return f"第{lecture}回の用語集にありません。"
+    term = random.choice(terms)
+    return f"問題: 「{term['term']}」の意味は？\n答え: {term['definition']}"
+
+
+def save_learning_log(entry: str) -> str:
+    """学習の記録をlearning_logフォルダに保存する。
+
+    保存内容はタイムスタンプ付きのテキストファイルに書き、既存ファイルは上書きしない。
+    """
+    LEARNING_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    path = LEARNING_LOG_DIR / f"learning-{timestamp}.txt"
+    path.write_text(entry.rstrip() + "\n", encoding="utf-8")
+    return f"学習ログを保存しました: {path}"
 
 
 def search_materials(query: str) -> str:

@@ -83,9 +83,10 @@ FULL_CONTEXT_PROMPT = "<資料>\n{materials}\n</資料>\n\n質問: {question}"
 
 
 # モデルは実行時に渡す（テストではAPIを呼ばない TestModel に差し替えるため）
-agent = Agent(instructions=INSTRUCTIONS)
+agent = Agent(instructions=INSTRUCTIONS, output_type=[str, DeferredToolRequests])
 agent.tool_plain(tools.search_glossary)
 agent.tool_plain(tools.get_lecture_summary)
+agent.tool_plain(tools.search_materials)
 
 # TODO(第3回 演習): tools.py に make_quiz を作り、ここで登録しよう
 agent.tool_plain(tools.make_quiz)
@@ -194,33 +195,55 @@ def main() -> None:
     args = parser.parse_args()
 
     target = build_mcp_agent() if args.mcp else agent
-    mode = nullcontext()
     if args.tree:
         mode = target.override(instructions=TREE_INSTRUCTIONS, tools=[tools.browse_tree])
     elif args.graph:
         mode = target.override(instructions=GRAPH_INSTRUCTIONS, tools=[tools.search_graph])
-    with mode:
-        if args.list_tools:
-            if args.full_context:
-                with target.override(tools=[]):
-                    print_tools(target)
-            else:
-                print_tools(target)
-            return
-        if not args.question:
-            parser.error("質問を指定してください")
+    else:
+        mode = nullcontext()
+    if args.list_tools:
+        with mode:
+            print_tools(target)
+        return
+    if not args.question:
+        parser.error("質問を指定してください")
 
     print(f"[model] {MODEL}")
     if args.mcp:
         print("[tools] MCP サーバー（app/mcp_servers.json）")
-    try:
-        result = target.run_sync(args.question, model=build_model())
-    except ModelHTTPError as e:
-        print(api_error_message(e.status_code, str(e.body)[:200]))
-        raise SystemExit(1)
+    started = perf_counter()
+    with mode:
+        try:
+            if args.full_context:
+                result = run_full_context(
+                    target,
+                    args.question,
+                    build_model(),
+                    FULL_CONTEXT_INSTRUCTIONS,
+                    FULL_CONTEXT_PROMPT,
+                )
+            else:
+                result = target.run_sync(args.question, model=build_model())
+            while isinstance(result.output, DeferredToolRequests):
+                approvals = {}
+                for call in result.output.approvals:
+                    print(f"承認が必要です: {call.tool_name}({call.args})")
+                    answer = input("この処理を許可しますか？ [y/N]: ").strip().lower()
+                    approvals[call.tool_call_id] = answer in {"y", "yes"}
+                if approvals:
+                    result = target.run_sync(
+                        DeferredToolResults(approvals),
+                        model=build_model(),
+                        message_history=result.all_messages(),
+                    )
+                else:
+                    break
+        except ModelHTTPError as e:
+            print(api_error_message(e.status_code, str(e.body)[:200]))
+            raise SystemExit(1)
     print(result.output)
     if args.trace:
-        print_trace(result)
+        print_trace(result, perf_counter() - started)
 
 
 if __name__ == "__main__":

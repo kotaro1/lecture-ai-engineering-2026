@@ -125,7 +125,7 @@ def open_index(path: Path):
 
 
 def search(query: str) -> list[dict]:
-    """質問を埋め込み、近いページを最大RAG_TOP_K件返す。"""
+    """質問を埋め込み、近いページと前後1ページを最大RAG_TOP_K件返す。"""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("検索語が空です。")
     with open_index(RAG_DB) as db:
@@ -135,7 +135,35 @@ def search(query: str) -> list[dict]:
                    vec_distance_cosine(embedding, ?) AS distance
             FROM chunks ORDER BY distance, page_id LIMIT ?
         """, (sqlite_vec.serialize_float32(vector), RAG_TOP_K))
-        return [dict(row) for row in rows]
+        hits = [dict(row) for row in rows]
+
+    pages = load_pages(RAG_SOURCE)
+    document_pages = defaultdict(list)
+    for page in pages:
+        document_pages[page["document_id"]].append(page)
+
+    hit_ids = {hit["page_id"] for hit in hits}
+    for hit in hits:
+        siblings = document_pages.get(hit["document_id"], [])
+        siblings = sorted(siblings, key=lambda page: page["page"])
+        index = next(
+            (i for i, page in enumerate(siblings) if page["page_id"] == hit["page_id"]),
+            None,
+        )
+        neighbors = []
+        if index is not None:
+            for offset in (-1, 1):
+                neighbor_index = index + offset
+                if 0 <= neighbor_index < len(siblings):
+                    neighbor = siblings[neighbor_index]
+                    if neighbor["page_id"] in hit_ids:
+                        continue
+                    neighbors.append({
+                        "position": "before" if offset == -1 else "after",
+                        **neighbor,
+                    })
+        hit["neighbor_pages"] = neighbors
+    return hits
 
 
 def search_graph(query: str) -> dict:
