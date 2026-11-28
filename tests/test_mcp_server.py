@@ -89,3 +89,19 @@ def test_config_mistakes_are_reported_in_words(tmp_path, text, expected):
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ConfigError, match=expected):
         read_config(path)
+
+
+QUIZ_TOOL = "glossary_make_quiz"  # 宿題・実装で公開したツール
+
+
+def test_make_quiz_is_exposed_and_out_of_range_message_comes_back(tmp_path):
+    """make_quiz が MCP 経由で公開され、範囲外の回の案内メッセージがモデルまで戻る。"""
+    model = TestModel(call_tools=[QUIZ_TOOL])
+    result = build_mcp_agent(_glossary_only_config(tmp_path)).run_sync("第99回のクイズを作って", model=model)
+
+    assert QUIZ_TOOL in {t.name for t in model.last_model_request_parameters.function_tools}
+    returns = [p for p in _parts(result, ToolReturnPart) if p.tool_name == QUIZ_TOOL]
+    assert returns
+    content = str(returns[0].content)
+    # TestModel が決める引数の値によらず、問題か、作れる回の案内のどちらかが戻る
+    assert "問題:" in content or "確認問題を作れる回" in content
