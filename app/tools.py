@@ -88,10 +88,24 @@ def make_quiz(lecture: int) -> str:
     """指定回の用語集から確認問題を1問作る。
 
     第N回の確認問題を求められたときに使う。lecture は1始まりの回番号。
+    用語集に用語がない回を指定すると、問題を作れる回の一覧を返す。
     """
-    terms = [term for term in load_glossary() if term["lecture"] == lecture]
+    glossary = load_glossary()
+    available = sorted({term["lecture"] for term in glossary})
+    available_text = "、".join(f"第{n}回" for n in available)
+
+    if lecture < 1:
+        return (
+            f"lecture={lecture} は回番号として使えません。lecture は1以上の整数で指定してください。"
+            f"確認問題を作れる回: {available_text}"
+        )
+    terms = [term for term in glossary if term["lecture"] == lecture]
     if not terms:
-        return f"第{lecture}回の用語集にありません。"
+        return (
+            f"第{lecture}回の用語集にありません。そのため確認問題は作れません。"
+            f"確認問題を作れる回: {available_text}。"
+            "ユーザーに、この中から回を選んでもらってください。"
+        )
     term = random.choice(terms)
     return f"問題: 「{term['term']}」の意味は？\n答え: {term['definition']}"
 
